@@ -4,7 +4,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('ls_' + k)) ?? d; } catch { return d; } },
   set(k, x) { try { localStorage.setItem('ls_' + k, JSON.stringify(x)); } catch {} }
 };
-let items = [], favs = new Set(store.get('favs', [])), onlyFavs = false, shown = 15, hls, current, hero, openGroup = '';
+let data = { movies: [], tv: [] }, tab = 'movies', items = data.movies, favs = new Set(store.get('favs', [])), onlyFavs = false, shown = 15, hls, current, hero, openGroup = '';
 const say = t => $('msg').textContent = $('status').textContent = t;
 
 function parseM3U(text) {
@@ -150,30 +150,53 @@ function render() {
   $('rows').replaceChildren(...out);
   $('more').hidden = !more;
 }
-function setItems(list) {
-  items = list;
+// Un enlace a un archivo de video es película o episodio; lo demás es canal
+const isFile = i => /\/(movie|series)\//i.test(i.url) || /\.(mp4|mkv|avi|mov|webm|m4v)($|\?)/i.test(i.url);
+
+function showTab(name) {
+  tab = name;
+  items = data[tab];
   openGroup = '';
   shown = 15;
   onlyFavs = false;
   $('favs').textContent = 'Favoritos';
   $('q').value = '';
-  const groups = [...new Set(list.map(i => i.group || 'Otros'))].sort();
+  document.body.classList.toggle('tv', tab === 'tv');
+  $('tabMovies').setAttribute('aria-current', tab === 'movies');
+  $('tabTv').setAttribute('aria-current', tab === 'tv');
+  const groups = [...new Set(items.map(i => i.group || 'Otros'))].sort();
   $('group').replaceChildren(new Option('Todas las categorías', ''), ...groups.map(g => new Option(g, g)));
-  $('group').hidden = !list.length;
-  const withArt = list.filter(i => /^https?:/i.test(i.logo));
-  const pool = withArt.length ? withArt : list;
+  $('group').hidden = !items.length;
+  const withArt = items.filter(i => /^https?:/i.test(i.logo));
+  const pool = withArt.length ? withArt : items;
   hero = pool[Math.floor(Math.random() * pool.length)];
   if (hero) {
     $('heroName').textContent = hero.name;
     $('heroGroup').textContent = hero.group;
     $('hero').style.backgroundImage = /^https?:/i.test(hero.logo) ? 'url("' + encodeURI(hero.logo) + '")' : '';
   }
-  $('panel').hidden = list.length > 0;
+  $('panel').hidden = items.length > 0;
   render();
-  say(list.length ? '' : 'La lista no tiene enlaces válidos');
+  if (!current) say(items.length ? '' : tab === 'tv' ? 'Agrega una lista de canales' : 'Agrega una lista de películas');
 }
 
-async function load(url) {
+// Reparte la lista entre las dos partes y devuelve cuáles llenó
+function setItems(list, target = tab) {
+  if (!list.length) { say('La lista no tiene enlaces válidos'); return []; }
+  const films = list.filter(isFile), rest = list.filter(i => !isFile(i));
+  const filled = [];
+  if (films.length) {
+    data.movies = films; filled.push('movies');
+    if (rest.length) { data.tv = rest; filled.push('tv'); }
+  } else {
+    // Sin archivos de video: va a la parte donde se agregó
+    data[target] = list; filled.push(target);
+  }
+  showTab(filled.includes(tab) ? tab : filled[0]);
+  return filled;
+}
+
+async function load(url, target = tab) {
   url = url.trim();
   if (!/^https?:\/\//i.test(url)) return say('Pega un enlace que empiece con https://');
   if (/\.(mp4|webm)($|\?)/i.test(url)) return play({ name: 'Video', url });
@@ -184,13 +207,14 @@ async function load(url) {
     const text = await r.text();
     // Un .m3u8 de video (no una lista de canales) se reproduce directo
     if (/#EXT-X-(STREAM-INF|TARGETDURATION)/.test(text)) return play({ name: 'Video', url });
-    setItems(parseM3U(text));
-    store.set('url', url);
+    for (const kind of setItems(parseM3U(text), target)) store.set('url_' + kind, url);
   } catch {
     say('No se pudo abrir la lista. El servidor puede bloquear navegadores; descarga el archivo .m3u y súbelo.');
   }
 }
 
+$('tabMovies').onclick = () => showTab('movies');
+$('tabTv').onclick = () => showTab('tv');
 $('load').onclick = () => load($('url').value);
 $('file').onchange = async e => { const f = e.target.files[0]; if (f) setItems(parseM3U(await f.text())); };
 $('xtream').onclick = () => {
@@ -218,11 +242,17 @@ $('close').onclick = () => {
   say('');
   render();
 };
-$('forget').onclick = () => { ['url', 'favs', 'pos'].forEach(k => { try { localStorage.removeItem('ls_' + k); } catch {} }); location.reload(); };
+$('forget').onclick = () => { ['url', 'url_movies', 'url_tv', 'favs', 'pos'].forEach(k => { try { localStorage.removeItem('ls_' + k); } catch {} }); location.reload(); };
 $('back').onclick = () => v.currentTime -= 10;
 $('fwd').onclick = () => v.currentTime += 10;
 $('full').onclick = () => v.requestFullscreen ? v.requestFullscreen() : v.webkitEnterFullscreen?.();
 $('quality').onchange = e => { if (hls) hls.currentLevel = Number(e.target.value); };
 
-const saved = store.get('url', '');
-if (saved) { $('url').value = saved; load(saved); }
+// Carga las listas guardadas de cada parte
+(async () => {
+  showTab('movies');
+  const movies = store.get('url_movies', ''), tv = store.get('url_tv', '') || store.get('url', '');
+  if (movies) await load(movies, 'movies');
+  if (tv && tv !== movies) await load(tv, 'tv');
+})();
+

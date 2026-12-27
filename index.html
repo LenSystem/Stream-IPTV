@@ -40,6 +40,12 @@ video{width:100%;max-height:75vh;background:#000}
 #title{margin:0;text-align:center;overflow-wrap:anywhere}
 #player .row{justify-content:center}
 #player .row select{flex:0}
+nav{display:flex;gap:8px;padding:0 14px 10px}
+nav button{flex:1;font-weight:700;border-bottom:3px solid transparent}
+nav button[aria-current=true]{border-color:#e5383b}
+.tv .card{flex-basis:160px}
+.tv .card .poster{aspect-ratio:16/9}
+.tv .grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 </style>
 </head>
 <body>
@@ -49,6 +55,11 @@ video{width:100%;max-height:75vh;background:#000}
   <button id="favs">Favoritos</button>
   <button id="add">+ Lista</button>
 </header>
+
+<nav>
+  <button id="tabMovies">Películas y series</button>
+  <button id="tabTv">TV en vivo</button>
+</nav>
 
 <div id="panel">
   <div class="row">
