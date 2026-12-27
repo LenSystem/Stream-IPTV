@@ -4,8 +4,8 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('ls_' + k)) ?? d; } catch { return d; } },
   set(k, x) { try { localStorage.setItem('ls_' + k, JSON.stringify(x)); } catch {} }
 };
-let items = [], favs = new Set(store.get('favs', [])), onlyFavs = false, shown = 200, hls, current;
-const say = t => $('msg').textContent = t;
+let items = [], favs = new Set(store.get('favs', [])), onlyFavs = false, shown = 15, hls, current, hero, openGroup = '';
+const say = t => $('msg').textContent = $('status').textContent = t;
 
 function parseM3U(text) {
   const out = [];
@@ -15,10 +15,11 @@ function parseM3U(text) {
     if (line.startsWith('#EXTINF')) {
       const group = /group-title="([^"]*)"/.exec(line);
       const name = line.replace(/"[^"]*"/g, '""').split(',').slice(1).join(',').trim();
-      meta = { name, group: group ? group[1] : '' };
+      const logo = /tvg-logo="([^"]*)"/.exec(line);
+      meta = { name, group: group ? group[1] : '', logo: logo ? logo[1] : '' };
     } else if (line && !line.startsWith('#')) {
       if (/^https?:\/\//i.test(line))
-        out.push({ name: meta?.name || line, group: meta?.group || '', url: line });
+        out.push({ name: meta?.name || line, group: meta?.group || '', logo: meta?.logo || '', url: line });
       meta = null;
     }
   }
@@ -27,6 +28,9 @@ function parseM3U(text) {
 
 function play(item) {
   current = item;
+  last = 0;
+  $('player').hidden = false;
+  $('title').textContent = item.name;
   if (hls) { hls.destroy(); hls = null; }
   $('quality').hidden = true;
   say('Cargando: ' + item.name);
@@ -49,7 +53,6 @@ function play(item) {
     v.src = item.url;
     v.play().catch(() => {});
   }
-  scrollTo({ top: 0, behavior: 'smooth' });
 }
 function fail() {
   const http = location.protocol === 'https:' && current?.url.startsWith('http:');
@@ -71,36 +74,103 @@ v.addEventListener('timeupdate', () => {
   store.set('pos', p);
 });
 
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function card(i) {
+  const box = el('div', 'card');
+  const poster = el('button', 'poster', i.name);
+  poster.setAttribute('aria-label', 'Reproducir ' + i.name);
+  poster.onclick = () => play(i);
+  if (/^https?:/i.test(i.logo)) {
+    const img = el('img');
+    img.loading = 'lazy';
+    img.alt = '';
+    img.onerror = () => img.remove();
+    img.src = i.logo;
+    poster.append(img);
+  }
+  const star = el('button', 'fav', favs.has(i.url) ? '★' : '☆');
+  star.setAttribute('aria-label', 'Favorito');
+  star.onclick = () => {
+    favs.has(i.url) ? favs.delete(i.url) : favs.add(i.url);
+    store.set('favs', [...favs]);
+    render();
+  };
+  box.append(poster, star, el('p', '', i.name));
+  return box;
+}
+function section(title, list, cls, action, label) {
+  const s = el('section'), h = el('h3', '', title);
+  if (action) {
+    const btn = el('button', '', label);
+    btn.onclick = action;
+    h.append(btn);
+  }
+  const box = el('div', cls);
+  box.append(...list.map(card));
+  s.append(h, box);
+  return s;
+}
+function open_(g) { openGroup = g; $('group').value = g; shown = g ? 120 : 15; render(); scrollTo(0, 0); }
+
 function render() {
-  const q = $('q').value.toLowerCase(), g = $('group').value;
-  const list = items.filter(i => (!q || i.name.toLowerCase().includes(q)) &&
-    (!g || i.group === g) && (!onlyFavs || favs.has(i.url)));
-  $('list').replaceChildren(...list.slice(0, shown).map(i => {
-    const li = document.createElement('li');
-    const name = document.createElement('button');
-    name.className = 'name';
-    name.textContent = i.name;
-    name.onclick = () => play(i);
-    const star = document.createElement('button');
-    star.textContent = favs.has(i.url) ? '★' : '☆';
-    star.setAttribute('aria-label', 'Favorito');
-    star.onclick = () => {
-      favs.has(i.url) ? favs.delete(i.url) : favs.add(i.url);
-      store.set('favs', [...favs]);
-      render();
-    };
-    li.append(name, star);
-    return li;
-  }));
-  $('more').hidden = list.length <= shown;
+  const q = $('q').value.trim().toLowerCase();
+  const list = items.filter(i => (!q || i.name.toLowerCase().includes(q)) && (!onlyFavs || favs.has(i.url)));
+  const home = !q && !onlyFavs && !openGroup;
+  const out = [];
+  let more = false;
+  $('hero').hidden = !home || !hero;
+  if (home) {
+    const pos = store.get('pos', {});
+    const started = items.filter(i => pos[i.url]).slice(0, 20);
+    if (started.length) out.push(section('Seguir viendo', started, 'strip'));
+    const mine = items.filter(i => favs.has(i.url)).slice(0, 30);
+    if (mine.length) out.push(section('Mi lista', mine, 'strip'));
+    const groups = new Map();
+    for (const i of list) {
+      const g = i.group || 'Otros';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(i);
+    }
+    const all = [...groups];
+    for (const [g, l] of all.slice(0, shown))
+      out.push(section(g, l.slice(0, 20), 'strip', () => open_(g), 'Ver todo (' + l.length + ')'));
+    more = all.length > shown;
+  } else {
+    const found = openGroup ? list.filter(i => (i.group || 'Otros') === openGroup) : list;
+    const title = openGroup || (onlyFavs ? 'Mi lista' : 'Resultados');
+    out.push(section(title + ' (' + found.length + ')', found.slice(0, shown), 'grid',
+      openGroup ? () => open_('') : null, 'Volver'));
+    more = found.length > shown;
+  }
+  $('rows').replaceChildren(...out);
+  $('more').hidden = !more;
 }
 function setItems(list) {
   items = list;
-  shown = 200;
-  const groups = [...new Set(list.map(i => i.group).filter(Boolean))].sort();
-  $('group').replaceChildren(new Option('Todos los grupos', ''), ...groups.map(g => new Option(g, g)));
+  openGroup = '';
+  shown = 15;
+  onlyFavs = false;
+  $('favs').textContent = 'Favoritos';
+  $('q').value = '';
+  const groups = [...new Set(list.map(i => i.group || 'Otros'))].sort();
+  $('group').replaceChildren(new Option('Todas las categorías', ''), ...groups.map(g => new Option(g, g)));
+  $('group').hidden = !list.length;
+  const withArt = list.filter(i => /^https?:/i.test(i.logo));
+  const pool = withArt.length ? withArt : list;
+  hero = pool[Math.floor(Math.random() * pool.length)];
+  if (hero) {
+    $('heroName').textContent = hero.name;
+    $('heroGroup').textContent = hero.group;
+    $('hero').style.backgroundImage = /^https?:/i.test(hero.logo) ? 'url("' + encodeURI(hero.logo) + '")' : '';
+  }
+  $('panel').hidden = list.length > 0;
   render();
-  say(list.length ? list.length + ' elementos' : 'La lista no tiene enlaces válidos');
+  say(list.length ? '' : 'La lista no tiene enlaces válidos');
 }
 
 async function load(url) {
@@ -128,10 +198,26 @@ $('xtream').onclick = () => {
   const q = new URLSearchParams({ username: $('user').value, password: $('pass').value, type: 'm3u_plus', output: 'm3u8' });
   load(s + '/get.php?' + q);
 };
-$('q').oninput = () => { shown = 200; render(); };
-$('group').onchange = () => { shown = 200; render(); };
-$('more').onclick = () => { shown += 200; render(); };
-$('favs').onclick = () => { onlyFavs = !onlyFavs; $('favs').textContent = onlyFavs ? 'Ver todos' : 'Favoritos'; render(); };
+$('q').oninput = () => { openGroup = ''; $('group').value = ''; shown = $('q').value ? 120 : 15; render(); };
+$('group').onchange = () => open_($('group').value);
+$('more').onclick = () => { shown += openGroup || onlyFavs || $('q').value ? 120 : 15; render(); };
+$('favs').onclick = () => {
+  onlyFavs = !onlyFavs;
+  openGroup = ''; $('group').value = '';
+  shown = onlyFavs ? 120 : 15;
+  $('favs').textContent = onlyFavs ? 'Inicio' : 'Favoritos';
+  render();
+};
+$('add').onclick = () => { $('panel').hidden = !$('panel').hidden; scrollTo(0, 0); };
+$('heroPlay').onclick = () => play(hero);
+$('close').onclick = () => {
+  current = null;
+  if (hls) { hls.destroy(); hls = null; }
+  v.pause(); v.removeAttribute('src'); v.load();
+  $('player').hidden = true;
+  say('');
+  render();
+};
 $('forget').onclick = () => { ['url', 'favs', 'pos'].forEach(k => { try { localStorage.removeItem('ls_' + k); } catch {} }); location.reload(); };
 $('back').onclick = () => v.currentTime -= 10;
 $('fwd').onclick = () => v.currentTime += 10;
@@ -139,4 +225,4 @@ $('full').onclick = () => v.requestFullscreen ? v.requestFullscreen() : v.webkit
 $('quality').onchange = e => { if (hls) hls.currentLevel = Number(e.target.value); };
 
 const saved = store.get('url', '');
-if (saved) { $('url').value = saved; load(saved); } else setItems([]), say('');
+if (saved) { $('url').value = saved; load(saved); }
