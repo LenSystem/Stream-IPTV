@@ -5,6 +5,8 @@ const store = {
   set(k, x) { try { localStorage.setItem('ls_' + k, JSON.stringify(x)); } catch {} }
 };
 let data = { movies: [], tv: [] }, tab = 'movies', items = data.movies, favs = new Set(store.get('favs', [])), onlyFavs = false, shown = 15, hls, current, hero, openGroup = '';
+// El navegador bloquea http dentro de una página https: se prueba la versión https
+const secure = u => location.protocol === 'https:' ? u.replace(/^http:\/\//i, 'https://') : u;
 const say = t => $('msg').textContent = $('status').textContent = t;
 
 function parseM3U(text) {
@@ -34,6 +36,7 @@ function play(item) {
   if (hls) { hls.destroy(); hls = null; }
   $('quality').hidden = true;
   say('Cargando: ' + item.name);
+  const src = secure(item.url);
   const isHls = /\.m3u8($|\?)/i.test(item.url);
   if (isHls && window.Hls && Hls.isSupported()) {
     hls = new Hls();
@@ -47,10 +50,10 @@ function play(item) {
       v.play().catch(() => say('Toca reproducir'));
     });
     hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
-    hls.loadSource(item.url);
+    hls.loadSource(src);
     hls.attachMedia(v);
   } else {
-    v.src = item.url;
+    v.src = src;
     v.play().catch(() => {});
   }
 }
@@ -202,14 +205,16 @@ async function load(url, target = tab) {
   if (/\.(mp4|webm)($|\?)/i.test(url)) return play({ name: 'Video', url });
   say('Cargando...');
   try {
-    const r = await fetch(url);
+    const r = await fetch(secure(url));
     if (!r.ok) throw new Error(r.status);
     const text = await r.text();
     // Un .m3u8 de video (no una lista de canales) se reproduce directo
     if (/#EXT-X-(STREAM-INF|TARGETDURATION)/.test(text)) return play({ name: 'Video', url });
     for (const kind of setItems(parseM3U(text), target)) store.set('url_' + kind, url);
   } catch {
-    say('No se pudo abrir la lista. El servidor puede bloquear navegadores; descarga el archivo .m3u y súbelo.');
+    say(/^http:/i.test(url) && location.protocol === 'https:'
+      ? 'Este servidor no acepta https. Descarga el archivo .m3u y súbelo, o usa VLC.'
+      : 'No se pudo abrir la lista. El servidor puede bloquear navegadores; descarga el archivo .m3u y súbelo.');
   }
 }
 
