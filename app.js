@@ -215,6 +215,7 @@ async function load(url, target = tab) {
 
 $('tabMovies').onclick = () => showTab('movies');
 $('tabTv').onclick = () => showTab('tv');
+$('demo').onclick = () => load(new URL('prueba.m3u', location.href).href, 'movies');
 $('load').onclick = () => load($('url').value);
 $('file').onchange = async e => { const f = e.target.files[0]; if (f) setItems(parseM3U(await f.text())); };
 $('xtream').onclick = () => {
